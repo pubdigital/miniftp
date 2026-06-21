@@ -8,6 +8,7 @@
 #include <arpa/inet.h>
 #include <stdlib.h>
 #include <errno.h>      // perror()
+#include <syslog.h>
 
 static struct argp_option options[] = {
   { "port",    'p', "PORT", 0, PORT_DOC, 0 },
@@ -26,7 +27,7 @@ static int is_valid_local_ip(const char *ip_str) {
   int found = 0;
 
   if (getifaddrs(&ifaddr) == -1) {
-    perror("getifaddrs");
+    syslog(LOG_ERR, "getifaddrs failed: %m");
     return 0;
   }
 

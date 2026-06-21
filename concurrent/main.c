@@ -9,18 +9,25 @@
 #include <arpa/inet.h>  // for inet_ntoa()
 #include <errno.h>
 #include <signal.h>
+#include <syslog.h>
 
 int main(int argc, char **argv) {
   struct arguments args;
 
-  if (parse_arguments(argc, argv, &args) != 0)
-    return EXIT_FAILURE;
+  openlog("miniftp", LOG_PID | LOG_NDELAY, LOG_DAEMON);
 
-  printf("Starting server on %s:%d\n", args.address, args.port);
+  if (parse_arguments(argc, argv, &args) != 0) {
+    closelog();
+    return EXIT_FAILURE;
+  }
+
+  syslog(LOG_INFO, "Starting server on %s:%d", args.address, args.port);
 
   int listen_fd = server_init(args.address, args.port);
-  if (listen_fd < 0)
+  if (listen_fd < 0) {
+    closelog();
     return EXIT_FAILURE;
+  }
 
   setup_signals();
 
@@ -35,7 +42,7 @@ int main(int argc, char **argv) {
 
     pid_t pid = fork();
     if (pid < 0) {
-      perror("fork");
+      syslog(LOG_ERR, "fork failed: %m");
       close_fd(new_socket, "client (fork failed)");
       continue;
     }
@@ -46,9 +53,9 @@ int main(int argc, char **argv) {
       // Join parent's PGID
       pid_t pgid = getpgrp();  // parent's PGID
       if (setpgid(0, pgid) < 0) {
-        perror("setpgid child");
+        syslog(LOG_WARNING, "setpgid child failed: %m");
       }
-      printf("Child PID %d PGID %d\n", getpid(), getpgrp());
+      syslog(LOG_DEBUG, "Child PID %d PGID %d", getpid(), getpgrp());
 
       setup_child_signals();
 
@@ -56,11 +63,11 @@ int main(int argc, char **argv) {
 
       char client_ip[INET_ADDRSTRLEN];
       inet_ntop(AF_INET, &client_addr.sin_addr, client_ip, sizeof(client_ip));
-      printf("[+] New connection from %s:%d handled by child PID %d\n", client_ip, ntohs(client_addr.sin_port), getpid());
+      syslog(LOG_INFO, "New connection from %s:%d handled by child PID %d", client_ip, ntohs(client_addr.sin_port), getpid());
 
       server_loop(new_socket); // Each child sets its own session
 
-      printf("[-] Child PID %d closing connection for %s:%d\n", getpid(), client_ip, ntohs(client_addr.sin_port));
+      syslog(LOG_INFO, "Child PID %d closing connection for %s:%d", getpid(), client_ip, ntohs(client_addr.sin_port));
 
       // https://en.cppreference.com/w/c/program/EXIT_status
       exit(EXIT_SUCCESS);
@@ -72,6 +79,7 @@ int main(int argc, char **argv) {
 
   // NEVER GO HERE
   close_fd(listen_fd, "listening socket");
+  closelog();
 
   // https://en.cppreference.com/w/c/program/EXIT_status
   return EXIT_SUCCESS;

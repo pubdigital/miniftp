@@ -12,6 +12,7 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <errno.h>
+#include <syslog.h>
 
 extern int server_socket;
 
@@ -20,53 +21,53 @@ int server_init(const char *ip, int port) {
 
   int listen_fd = socket(AF_INET, SOCK_STREAM, 0);
   if (listen_fd < 0) {
-    fprintf(stderr, "Error creating socket: ");
-    perror(NULL);
+    syslog(LOG_ERR, "Error creating socket: %m");
     return -1;
   }
 
   // avoid problem with reuse inmeditely after force quiting
   const int opt = 1;
   if (setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)) < 0) {
-    fprintf(stderr, "Error setting SO_REUSEADDR: ");
-    perror(NULL);
+    syslog(LOG_ERR, "Error setting SO_REUSEADDR: %m");
     close(listen_fd);
     return -1;
   }
 
 #ifdef SO_REUSEPORT
   if (setsockopt(listen_fd, SOL_SOCKET, SO_REUSEPORT, &opt, sizeof(opt)) < 0) {
-    fprintf(stderr, "Error setting SO_REUSEPORT: ");
-    perror(NULL);
+    syslog(LOG_ERR, "Error setting SO_REUSEPORT: %m");
     close(listen_fd);
     return -1;
   }
 #endif
 
+  // Initialize the socket address structure to zero.
+  // Clear the address structure to ensure all fields start with known values.
   memset(&server_addr, 0, sizeof(server_addr));
   server_addr.sin_family = AF_INET;
   server_addr.sin_port = htons(port);
 
+  // Converting ip address in a valid value to print
   if (inet_pton(AF_INET, ip, &server_addr.sin_addr) <= 0) {
-    fprintf(stderr, "Invalid IP address: %s\n", ip);
+    syslog(LOG_ERR, "Invalid IP address: %s", ip);
     close(listen_fd);
     return -1;
   }
-
+  // Associate the socket with the specified local address and port.
+  // If bindind fails, report the error, releaase resources and abort startup.
   if (bind(listen_fd, (struct sockaddr *)&server_addr, sizeof(server_addr)) < 0) {
-    fprintf(stderr, "Bind failed: ");
-    perror(NULL);
+    syslog(LOG_ERR, "Bind failed: %m");
     close(listen_fd);
     return -1;
   }
 
+  // Converting the address to string to display information about it such as name and port
   char ip_buf[INET_ADDRSTRLEN];
   inet_ntop(AF_INET, &server_addr.sin_addr, ip_buf, sizeof(ip_buf));
-  printf("Listening on %s:%d\n", ip_buf, port);
+  syslog(LOG_INFO, "Listening on %s:%d", ip_buf, port);
 
   if (listen(listen_fd, SOMAXCONN) < 0) {
-    fprintf(stderr, "Listen failed: ");
-    perror(NULL);
+    syslog(LOG_ERR, "Listen failed: %m");
     close(listen_fd);
     return -1;
   }
@@ -84,8 +85,7 @@ int server_accept(int listen_fd, struct sockaddr_in *client_addr) {
   // EINTR for avoid errors by signal reentry
   // https://stackoverflow.com/questions/41474299/checking-if-errno-eintr-what-does-it-mean
   if (new_socket < 0 && errno != EINTR) {
-    fprintf(stderr, "Accept failed: ");
-    perror(NULL);
+    syslog(LOG_ERR, "Accept failed: %m");
     return -1;
   }
 
